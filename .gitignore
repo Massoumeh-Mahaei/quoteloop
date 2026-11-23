@@ -1,2 +1,5 @@
 .env
 *.env
+note.txt
+backend/bin/
+*.test
