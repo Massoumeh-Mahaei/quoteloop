@@ -1,4 +1,4 @@
 -include .env
 export
 run:
-	cd backend && go run ./cmd/api
+	cd backend && go build -o bin/api ./cmd/api && ./bin/api
