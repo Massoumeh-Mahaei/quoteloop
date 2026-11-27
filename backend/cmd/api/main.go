@@ -1,20 +1,75 @@
 package main
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"log"
+	"log/slog"
+	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"github.com/Massoumeh-Mahaei/quoteloop/backend/internal/config"
+	"github.com/Massoumeh-Mahaei/quoteloop/backend/internal/httpapi"
+	"github.com/Massoumeh-Mahaei/quoteloop/backend/internal/postgres"
 )
 
 func main() {
-	config, err := config.Load()
-	if err != nil {
-		log.Printf("Error loading configuration: %v", err)
+	if err := run(); err != nil {
+		log.Printf("Startup Error: %v", err)
 		os.Exit(1)
 	}
+}
 
-	log.Println("Configuration loaded!")
+func run() error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
-	log.Printf("The API is starting on the configured port: %s", config.Port)
+	cfg, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("failed to load configuration: %w", err)
+	}
+
+	log.Println("Configuration loaded successfully")
+
+	pool, err := postgres.NewPool(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return errors.New("failed to initialize PostgreSQL connection")
+	}
+	defer pool.Close()
+
+	log.Println("PostgreSQL connection verified")
+
+	srv := &http.Server{
+		Addr:              ":" + cfg.Port,
+		Handler:           httpapi.NewRouter(pool),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+
+	errChan := make(chan error, 1)
+	go func() {
+		slog.Info("Server starting", "port", cfg.Port)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errChan <- err
+		}
+	}()
+
+	select {
+	case <-ctx.Done():
+		// Path A: The OS sent a stop signal (like Ctrl+C or Docker stop).
+		slog.Info("Shutting down server gracefully...")
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(shutdownCtx); err != nil {
+			return fmt.Errorf("server shutdown error: %w", err)
+		}
+	case err := <-errChan:
+		// Path B: Something arrived in errChan! The server crashed.
+		return fmt.Errorf("server error: %w", err)
+	}
+
+	return nil
 }
