@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"log/slog"
 	"net/http"
 	"os"
@@ -19,7 +18,7 @@ import (
 
 func main() {
 	if err := run(); err != nil {
-		log.Printf("Startup Error: %v", err)
+		slog.Error("startup failed", "error", err)
 		os.Exit(1)
 	}
 }
@@ -33,20 +32,23 @@ func run() error {
 		return fmt.Errorf("failed to load configuration: %w", err)
 	}
 
-	log.Println("Configuration loaded successfully")
+	slog.Info("Configuration loaded successfully")
 
 	pool, err := postgres.NewPool(ctx, cfg.DatabaseURL)
 	if err != nil {
-		return errors.New("failed to initialize PostgreSQL connection")
+		return fmt.Errorf("failed to initialize PostgreSQL connection: %w", err)
 	}
 	defer pool.Close()
 
-	log.Println("PostgreSQL connection verified")
+	slog.Info("PostgreSQL connection verified")
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
 		Handler:           httpapi.NewRouter(pool),
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      10 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 
 	errChan := make(chan error, 1)
@@ -59,6 +61,7 @@ func run() error {
 
 	select {
 	case <-ctx.Done():
+		stop() // Stop listening for signals to avoid multiple shutdowns
 		// Path A: The OS sent a stop signal (like Ctrl+C or Docker stop).
 		slog.Info("Shutting down server gracefully...")
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
