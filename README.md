@@ -30,3 +30,12 @@ payments, accounting integrations, or AI features.
 backend/     Go API
 frontend/    React + TypeScript application
 docs/        Product and technical decisions
+
+```
+
+## Running locally
+
+1. Install Go and start Docker Desktop.
+2. From the repository root, run `cp .env.example .env`. Check that the username, password, and database name in `DATABASE_URL` match `POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POSTGRES_DB` in `.env`.
+3. Start PostgreSQL with `docker compose up -d postgres`. Once PostgreSQL is healthy, start the API with `make run`.
+4. In a second terminal, run `curl -i http://localhost:8080/health`. Expect `200 OK` with `{"status":"ok"}`.
